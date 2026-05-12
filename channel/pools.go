@@ -335,6 +335,28 @@ func (pool *lifePool) normalizeMobMovement(mob *monster, finalData movementFrag)
 	return finalData, true
 }
 
+func (pool *lifePool) resolveReviveSpawnPosition(mob *monster) pos {
+	if mob == nil {
+		return pos{}
+	}
+
+	spawn := mob.pos
+	if pool == nil || pool.instance == nil || mob.flySpeed > 0 || len(pool.instance.fhHist.footholds) == 0 {
+		return spawn
+	}
+
+	if pool.instance.fhHist.hasFoothold(spawn.foothold) {
+		return spawn
+	}
+
+	snapped := pool.instance.fhHist.getFinalPosition(spawn)
+	if pool.instance.fhHist.hasFoothold(snapped.foothold) {
+		return snapped
+	}
+
+	return spawn
+}
+
 func (pool *lifePool) removePlayer(plr *Player, usedPortal bool) {
 	for i, v := range pool.npcs {
 		if v.controller != nil && v.controller.Conn == plr.Conn {
@@ -770,12 +792,14 @@ func (pool *lifePool) mobDamaged(poolID int32, damager *Player, dmg ...int32) {
 					}
 				}
 
+				revivePos := pool.resolveReviveSpawnPosition(v)
+
 				for _, id := range v.revives {
 					spawnID, err := pool.nextMobID()
 					if err != nil {
 						continue
 					}
-					newMob, err := createMonsterFromID(spawnID, int32(id), v.pos, nil, true, true, 0)
+					newMob, err := createMonsterFromID(spawnID, int32(id), revivePos, nil, true, true, 0)
 					if err != nil {
 						log.Println(err)
 						continue
