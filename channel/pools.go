@@ -438,22 +438,6 @@ func (pool *lifePool) findMobController(mob *monster) *Player {
 	return best
 }
 
-func (pool *lifePool) shouldHandoffController(mob *monster, damager *Player, nowMS int64) bool {
-	if mob == nil || damager == nil {
-		return false
-	}
-	if mob.controller == damager {
-		return false
-	}
-	if !isUsableMobController(mob.controller, pool.instance) {
-		return true
-	}
-	if mob.lastControllerChange != 0 && nowMS-mob.lastControllerChange < mobControllerHandoffWindowMS {
-		return false
-	}
-	return mobDistanceSq(mob, damager)+mobControllerDistanceSlackSq < mobDistanceSq(mob, mob.controller)
-}
-
 func (pool *lifePool) shouldMonitorMobController(mob *monster, nowMS int64) bool {
 	if mob == nil || mob.hp < 1 || mob.controller == nil {
 		return false
@@ -513,7 +497,7 @@ func (pool *lifePool) npcAcknowledge(poolID int32, plr *Player, data []byte) {
 
 }
 
-func (pool *lifePool) mobAcknowledge(poolID int32, plr *Player, moveID int16, skillPossible bool, action int8, skillData uint32, moveData movement, finalData movementFrag, moveBytes []byte) bool {
+func (pool *lifePool) mobAcknowledge(poolID int32, plr *Player, moveID int16, requestControl bool, nextAttackPossible bool, action int8, skillData uint32, moveData movement, finalData movementFrag, moveBytes []byte) bool {
 	if pool.instance != nil {
 		pool.instance.assertMapOwnership("lifePool.mobAcknowledge")
 	}
@@ -531,18 +515,22 @@ func (pool *lifePool) mobAcknowledge(poolID int32, plr *Player, moveID int16, sk
 		return false
 	}
 	if mob.controller != plr || mob.controller.Conn != plr.Conn {
-		pool.logMobControllerEvent("reject", mob, plr, mob.controller, "stale controller")
-		return false
+		if requestControl && !mob.nextAttackPossible {
+			oldController := mob.controller
+			mob.setController(plr, true)
+			pool.logMobControllerEvent("reassign", mob, oldController, plr, "mob move control request")
+		} else {
+			pool.logMobControllerEvent("reject", mob, plr, mob.controller, "stale controller")
+			return false
+		}
 	}
-	if !mob.acceptsCtrlMove(moveID) {
-		pool.logMobControllerEvent("reject", mob, plr, mob.controller, "stale move id")
-		return false
-	}
-
 	currentSkillID := byte(skillData)
 	currentSkillLevel := byte(skillData >> 8)
 	skillDelay := int16(skillData >> 16)
-	rawAction := int(uint8(action) >> 1)
+	rawAction := -1
+	if action >= 0 {
+		rawAction = int(uint8(action) >> 1)
+	}
 	isSkillAction := rawAction >= 21 && rawAction <= 25
 	hadVisibleSelfBuff := mob.hasVisibleSelfBuff()
 
@@ -584,20 +572,23 @@ func (pool *lifePool) mobAcknowledge(poolID int32, plr *Player, moveID int16, sk
 	}
 
 	mob.refreshVisibleSelfBuffSync(pool.instance)
+	mob.nextAttackPossible = nextAttackPossible
 
-	if !moveData.validateMob(*mob) {
-		pool.logMobControllerEvent("reject", mob, plr, mob.controller, "movement validation failed")
-		return false
+	mp16 := int16(math.MaxInt16)
+	if mob.mp < int32(math.MaxInt16) {
+		mp16 = int16(mob.mp)
 	}
-
-	finalData, ok = pool.normalizeMobMovement(mob, finalData)
-	if !ok {
-		return false
-	}
-
+	plr.Send(packetMobControlAcknowledge(poolID, moveID, nextAttackPossible, mp16, nextSkillID, nextSkillLevel))
 	mob.noteAcceptedCtrlMove(moveID)
-	mob.acknowledgeController(moveID, finalData, skillPossible, nextSkillID, nextSkillLevel)
-	pool.instance.sendExcept(packetMobMove(poolID, skillPossible, action, skillData, moveBytes), plr.Conn)
+
+	if finalData.posSet {
+		mob.pos.x = finalData.x
+		mob.pos.y = finalData.y
+		mob.pos.foothold = finalData.foothold
+	}
+	mob.stance = finalData.stance
+	mob.faceLeft = mob.stance%2 == 1
+	pool.instance.sendExcept(packetMobMove(poolID, nextAttackPossible, action, skillData, moveBytes), plr.Conn)
 	return true
 }
 
@@ -692,7 +683,11 @@ func (pool *lifePool) mobDamaged(poolID int32, damager *Player, dmg ...int32) {
 
 			if damager != nil {
 				nowMS := time.Now().UnixMilli()
-				if pool.shouldHandoffController(pool.mobs[i], damager, nowMS) {
+				lastAttackMS := int64(0)
+				if pool.mobs[i].lastTimeAttacked != 0 {
+					lastAttackMS = time.Unix(pool.mobs[i].lastTimeAttacked, 0).UnixMilli()
+				}
+				if pool.mobs[i].controller != damager && (!isUsableMobController(pool.mobs[i].controller, pool.instance) || ((nowMS-lastAttackMS) > 5000 && !pool.mobs[i].nextAttackPossible)) {
 					pool.logMobControllerEvent("handoff", pool.mobs[i], damager, pool.mobs[i].controller, "damage")
 					pool.mobs[i].setController(damager, true)
 				}
@@ -1092,13 +1087,10 @@ func (pool *lifePool) spawnMobFromID(mobID int32, location pos, hasAgro, items, 
 }
 
 func (pool *lifePool) spawnReviveMob(m *monster, cont *Player) {
-	pool.spawnMob(m, true)
-
-	pool.mobs[m.spawnID].summonType = constant.MobSummonTypeRevive
-	pool.mobs[m.spawnID].summonOption = 0
+	pool.spawnMob(m, false)
 
 	if cont != nil {
-		pool.mobs[m.spawnID].setController(cont, true)
+		pool.mobs[m.spawnID].setController(cont, false)
 	}
 }
 
@@ -1110,6 +1102,8 @@ func (pool *lifePool) removeMob(poolID int32, deathType byte) {
 	if mob, ok := pool.mobs[poolID]; !ok {
 		return
 	} else {
+		pool.instance.send(packetMobSuspendReset(poolID, false))
+
 		// Clean up any active buff timers
 		if mob.buffExpireTimers != nil {
 			for _, timer := range mob.buffExpireTimers {
@@ -1141,7 +1135,6 @@ func (pool lifePool) showMobBossHPBar(mob *monster, plr *Player) {
 func (pool *lifePool) update(t time.Time) {
 	for i := range pool.mobs {
 		pool.mobs[i].update(pool.instance, t)
-		pool.refreshStaleMobController(pool.mobs[i], t.UnixMilli())
 	}
 
 	pool.attemptMobSpawn(false)

@@ -19,6 +19,7 @@ type monster struct {
 	id                     int32
 	spawnID                int32
 	pos                    pos
+	homeFoothold           int16
 	faceLeft               bool
 	hp, mp                 int32
 	maxHP, maxMP           int32
@@ -35,6 +36,9 @@ type monster struct {
 	undead                 bool
 	elemAttr               int32
 	invincible             bool
+	firstAttack            bool
+	selfDestruction        int32
+	damagedByMob           bool
 	speed                  int32
 	eva                    int32
 	acc                    int32
@@ -86,6 +90,8 @@ type monster struct {
 	lastCtrlMoveAtMS     int64
 	lastControllerChange int64
 	lastControllerSyncMS int64
+	nextAttackPossible   bool
+	ctrlPriority         int32
 }
 
 func isVisibleMobSelfBuffStat(statMask int32) bool {
@@ -197,11 +203,19 @@ var mobStatusEncodeOrder = []int32{
 }
 
 func createMonsterFromData(spawnID int32, life nx.Life, m nx.Mob, dropsItems, dropsMesos bool) monster {
+	faceLeft := life.FaceLeft
+	stance := initialMobMoveAction(faceLeft, int32(m.Speed), int32(m.FlySpeed))
+	homeFoothold := life.Foothold
+	if m.FlySpeed != 0 {
+		homeFoothold = 0
+	}
+
 	return monster{
 		id:               life.ID,
 		spawnID:          spawnID,
 		pos:              newPos(life.X, life.Y, life.Foothold),
-		faceLeft:         life.FaceLeft,
+		homeFoothold:     homeFoothold,
+		faceLeft:         faceLeft,
 		hp:               m.HP,
 		mp:               m.MP,
 		maxHP:            m.MaxHP,
@@ -215,6 +229,9 @@ func createMonsterFromData(spawnID int32, life nx.Life, m nx.Mob, dropsItems, dr
 		undead:           m.Undead > 0,
 		elemAttr:         0,
 		invincible:       m.Invincible > 0,
+		firstAttack:      m.FirstAttack > 0,
+		selfDestruction:  int32(m.SelfDestruction),
+		damagedByMob:     m.DamagedByMob > 0,
 		speed:            int32(m.Speed),
 		eva:              int32(m.Eva),
 		acc:              int32(m.Acc),
@@ -224,6 +241,7 @@ func createMonsterFromData(spawnID int32, life nx.Life, m nx.Mob, dropsItems, dr
 		fixedDamage:      int32(m.FixedDamage),
 		revives:          m.Revives,
 		attacks:          m.Attacks,
+		stance:           stance,
 		summonType:       constant.MobSummonTypeRegen,
 		boss:             m.Boss > 0,
 		hpBgColour:       byte(m.HPTagBGColor),
@@ -237,7 +255,21 @@ func createMonsterFromData(spawnID int32, life nx.Life, m nx.Mob, dropsItems, dr
 		poison:           false,
 		lastHeal:         time.Now().Unix(),
 		lastSkillTime:    0,
+		ctrlPriority:     1000,
 	}
+}
+
+func initialMobMoveAction(faceLeft bool, speed, flySpeed int32) byte {
+	action := byte(2)
+	if flySpeed != 0 {
+		action = 12
+	} else if speed == 0 {
+		action = 4
+	}
+	if faceLeft {
+		action |= 1
+	}
+	return action
 }
 
 func createMonsterFromID(spawnID, id int32, p pos, controller *Player, dropsItems, dropsMesos bool, summoner int32) (monster, error) {
@@ -451,30 +483,9 @@ func (m monster) displayBytes() []byte {
 	p.WriteInt16(m.pos.x)
 	p.WriteInt16(m.pos.y)
 
-	var bitfield byte
-	if m.summoner != nil {
-		bitfield = 0x08
-	} else {
-		bitfield = 0x02
-	}
-
-	if m.faceLeft {
-		bitfield |= 0x01
-	} else {
-		bitfield |= 0x04
-	}
-
-	if m.stance%2 == 1 {
-		bitfield |= 0x01
-	}
-
-	if m.flySpeed != 0 {
-		bitfield |= 0x04
-	}
-
-	p.WriteByte(bitfield)        // 0x08 - a summon, 0x04 - flying, 0x02 - ground mob, 0x01 - faces left
-	p.WriteInt16(m.pos.foothold) // foothold to oscillate around
-	p.WriteInt16(m.pos.foothold) // spawn foothold
+	p.WriteByte(m.stance)        // BMS/client expect the raw move-action byte here, not a synthesized flag field.
+	p.WriteInt16(m.pos.foothold) // current foothold
+	p.WriteInt16(m.homeFoothold) // BMS home foothold (0 for flying mobs)
 	p.WriteInt8(m.summonType)
 
 	if m.summonType == constant.MobSummonTypeRevive || m.summonType >= 0 {
@@ -939,6 +950,13 @@ func packetMobStatReset(spawnID int32, statMask int32, calcDamageStatIndex byte)
 	p.WriteInt32(statMask)
 	p.WriteByte(calcDamageStatIndex)
 
+	return p
+}
+
+func packetMobSuspendReset(spawnID int32, suspendReset bool) mpacket.Packet {
+	p := mpacket.CreateWithOpcode(opcode.SendChannelMobSuspendReset)
+	p.WriteInt32(spawnID)
+	p.WriteBool(suspendReset)
 	return p
 }
 

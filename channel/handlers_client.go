@@ -218,7 +218,14 @@ func (server *Server) HandleClientPacket(conn mnet.Client, reader mpacket.Reader
 		server.mobControl(conn, reader)
 	case opcode.RecvChannelDistance:
 		server.mobDistance(conn, reader)
-	case opcode.RecvChannelMobExplode:
+	case opcode.RecvChannelMobHitByObstacle:
+		server.mobHitByObstacle(conn, reader)
+	case opcode.RecvChannelMobHitByMob:
+		server.mobHitByMob(conn, reader)
+	case opcode.RecvChannelMobSelfDestruct, opcode.RecvChannelMobExplode:
+		server.mobSelfDestruct(conn, reader)
+	case opcode.RecvChannelMobApplyCtrl:
+		server.mobApplyCtrl(conn, reader)
 	case opcode.RecvChannelNpcMovement:
 		server.npcMovement(conn, reader)
 	case opcode.RecvChannelBoatMap:
@@ -618,6 +625,7 @@ func (server Server) playerMovement(conn mnet.Client, reader mpacket.Reader) {
 	}
 
 	if !moveData.validateChar(plr) {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -643,12 +651,14 @@ func (server Server) playerMovement(conn mnet.Client, reader mpacket.Reader) {
 	field, ok := server.fields[plr.mapID]
 
 	if !ok {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
 	inst, err := field.getInstance(plr.inst.id)
 
 	if err != nil {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -941,6 +951,8 @@ func (server Server) playerPassiveRegen(conn mnet.Client, reader mpacket.Reader)
 	if mp > 0 {
 		player.giveMP(mp)
 	}
+
+	player.Send(packetPlayerNoChange())
 }
 
 func (server Server) playerUseChair(conn mnet.Client, reader mpacket.Reader) {
@@ -2796,8 +2808,11 @@ func (server Server) mobControl(conn mnet.Client, reader mpacket.Reader) {
 	_ = reader.ReadByte()  // unknown
 	_ = reader.ReadInt32() // unknown
 
-	skillPossible := skillPossibleByte != 0
+	requestControl := (skillPossibleByte & 0xF0) != 0
+	nextAttackPossible := (skillPossibleByte & 0x0F) != 0
 	skillData := uint32(skill1) | uint32(skill2)<<8 | uint32(skill3)<<16 | uint32(skill4)<<24
+	movePayload := append([]byte(nil), reader.GetRestAsBytes()...)
+	packetTime := reader.Time
 
 	plr, err := server.players.GetFromConn(conn)
 
@@ -2807,23 +2822,43 @@ func (server Server) mobControl(conn mnet.Client, reader mpacket.Reader) {
 
 	inst, err := server.getPlayerInstance(conn, reader)
 	if err != nil {
+		plr.Send(packetMobEndControl(monster{spawnID: mobSpawnID}))
 		return
 	}
 
-	mob, err := inst.lifePool.getMobFromID(mobSpawnID)
-	if err != nil {
-		return
-	}
+	inst.post(func() {
+		mob, err := inst.lifePool.getMobFromID(mobSpawnID)
+		if err != nil {
+			plr.Send(packetMobEndControl(monster{spawnID: mobSpawnID}))
+			return
+		}
 
-	moveData, finalData, _, _, valid := parseMobMovement(reader, mob.pos.x, mob.pos.y)
-	if !valid {
-		log.Println("invalid mobControl data alignment")
-		inst.send(packetPlayerNoChange())
-		return
-	}
+		payloadPacket := mpacket.Packet(movePayload)
+		payloadReader := mpacket.NewReader(&payloadPacket, packetTime)
+		moveData, finalData, _, _, valid := parseMobMovement(payloadReader, mob.pos.x, mob.pos.y)
+		if !valid {
+			log.Println("invalid mobControl data alignment")
+			mp16 := int16(math.MaxInt16)
+			if mob.mp < int32(math.MaxInt16) {
+				mp16 = int16(mob.mp)
+			}
+			plr.Send(packetMobControlAcknowledge(mob.spawnID, moveID, false, mp16, mob.skillID, mob.skillLevel))
+			return
+		}
 
-	moveBytes := generateMovementBytes(moveData)
-	inst.lifePool.mobAcknowledge(mobSpawnID, plr, moveID, skillPossible, action, skillData, moveData, finalData, moveBytes)
+		moveBytes := generateMovementBytes(moveData)
+		if !inst.lifePool.mobAcknowledge(mobSpawnID, plr, moveID, requestControl, nextAttackPossible, action, skillData, moveData, finalData, moveBytes) {
+			if mob.controller == plr {
+				mp16 := int16(math.MaxInt16)
+				if mob.mp < int32(math.MaxInt16) {
+					mp16 = int16(mob.mp)
+				}
+				plr.Send(packetMobControlAcknowledge(mob.spawnID, moveID, false, mp16, mob.skillID, mob.skillLevel))
+			} else {
+				plr.Send(packetMobEndControl(mob))
+			}
+		}
+	})
 }
 
 func (server Server) mobDamagePlayer(conn mnet.Client, reader mpacket.Reader, mobAttack int8) {
@@ -3002,6 +3037,8 @@ func (server Server) mobDamagePlayer(conn mnet.Client, reader mpacket.Reader, mo
 }
 
 func (server Server) mobDistance(conn mnet.Client, reader mpacket.Reader) {
+	log.Println("mobDistance")
+	conn.Send(packetPlayerNoChange())
 	/*
 		ID := reader.ReadInt32()
 		distance := reader.ReadInt32()
@@ -3009,6 +3046,129 @@ func (server Server) mobDistance(conn mnet.Client, reader mpacket.Reader) {
 		This packet is to blow up mobs when player is near
 	*/
 
+}
+
+func (server Server) mobHitByObstacle(conn mnet.Client, reader mpacket.Reader) {
+	mobSpawnID := reader.ReadInt32()
+	damage := reader.ReadInt32()
+	if damage <= 0 {
+		return
+	}
+
+	plr, err := server.players.GetFromConn(conn)
+	if err != nil {
+		return
+	}
+	field, ok := server.fields[plr.mapID]
+	if !ok {
+		return
+	}
+	inst, err := field.getInstance(plr.inst.id)
+	if err != nil {
+		return
+	}
+	inst.post(func() {
+		if _, err := inst.lifePool.getMobFromID(mobSpawnID); err == nil {
+			inst.lifePool.mobDamaged(mobSpawnID, nil, damage)
+		}
+	})
+}
+
+func (server Server) mobHitByMob(conn mnet.Client, reader mpacket.Reader) {
+	attackerSpawnID := reader.ReadInt32()
+	targetSpawnID := reader.ReadInt32()
+
+	plr, err := server.players.GetFromConn(conn)
+	if err != nil {
+		return
+	}
+	field, ok := server.fields[plr.mapID]
+	if !ok {
+		return
+	}
+	inst, err := field.getInstance(plr.inst.id)
+	if err != nil {
+		return
+	}
+	inst.post(func() {
+		attacker, err := inst.lifePool.getMobFromID(attackerSpawnID)
+		if err != nil {
+			return
+		}
+		target, err := inst.lifePool.getMobFromID(targetSpawnID)
+		if err != nil || !target.damagedByMob {
+			return
+		}
+
+		damage := attacker.paDamage - target.pdDamage/2
+		if damage < 1 {
+			damage = 1
+		}
+		inst.lifePool.mobDamaged(targetSpawnID, nil, damage)
+	})
+}
+
+func (server Server) mobSelfDestruct(conn mnet.Client, reader mpacket.Reader) {
+	mobSpawnID := reader.ReadInt32()
+
+	plr, err := server.players.GetFromConn(conn)
+	if err != nil {
+		return
+	}
+	field, ok := server.fields[plr.mapID]
+	if !ok {
+		return
+	}
+	inst, err := field.getInstance(plr.inst.id)
+	if err != nil {
+		return
+	}
+	inst.post(func() {
+		mob, err := inst.lifePool.getMobFromID(mobSpawnID)
+		if err != nil {
+			return
+		}
+		if mob.selfDestruction&0x2 != 0 {
+			inst.lifePool.removeMob(mobSpawnID, 0x1)
+		}
+	})
+}
+
+func (server Server) mobApplyCtrl(conn mnet.Client, reader mpacket.Reader) {
+	mobSpawnID := reader.ReadInt32()
+	priority := reader.ReadInt32()
+
+	plr, err := server.players.GetFromConn(conn)
+	if err != nil {
+		return
+	}
+	field, ok := server.fields[plr.mapID]
+	if !ok {
+		return
+	}
+	inst, err := field.getInstance(plr.inst.id)
+	if err != nil {
+		return
+	}
+	inst.post(func() {
+		mob, err := inst.lifePool.getMobFromID(mobSpawnID)
+		if err != nil {
+			return
+		}
+		if !mob.firstAttack {
+			return
+		}
+
+		if mob.controller == plr {
+			inst.lifePool.mobs[mobSpawnID].ctrlPriority = priority
+			return
+		}
+
+		if !mob.nextAttackPossible && inst.lifePool.mobs[mobSpawnID].ctrlPriority-20 > priority {
+			inst.lifePool.mobs[mobSpawnID].setController(plr, false)
+			inst.lifePool.mobs[mobSpawnID].ctrlPriority = priority
+		}
+	})
 }
 
 func playerSkillMobStatMask(skillID int32) (int32, bool) {
@@ -3163,6 +3323,7 @@ func (server Server) playerMeleeSkill(conn mnet.Client, reader mpacket.Reader) {
 
 	if err != nil {
 		conn.Send(packetMessageRedText(err.Error()))
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 	plr.clearPreparedSkill()
@@ -3178,6 +3339,7 @@ func (server Server) playerMeleeSkill(conn mnet.Client, reader mpacket.Reader) {
 	field, ok := server.fields[plr.mapID]
 
 	if !ok {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 	if isFinalAttackSkillID(data.skillID) && !isFinalAttackWeaponAllowed(data.skillID, constant.GetWeaponType(plr.getEquippedWeaponID())) {
@@ -3189,6 +3351,7 @@ func (server Server) playerMeleeSkill(conn mnet.Client, reader mpacket.Reader) {
 
 	if err != nil {
 		conn.Send(packetMessageRedText(err.Error()))
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -3310,6 +3473,7 @@ func (server Server) playerRangedSkill(conn mnet.Client, reader mpacket.Reader) 
 	field, ok := server.fields[plr.mapID]
 
 	if !ok {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -3317,6 +3481,7 @@ func (server Server) playerRangedSkill(conn mnet.Client, reader mpacket.Reader) 
 
 	if err != nil {
 		conn.Send(packetMessageRedText(err.Error()))
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -5597,11 +5762,13 @@ func (server *Server) playerSpecialSkill(conn mnet.Client, reader mpacket.Reader
 		skillData, err := nx.GetPlayerSkill(skillID)
 		if err != nil {
 			plr.clearPreparedSkill()
+			plr.Send(packetPlayerNoChange())
 			return
 		}
 		idx := int(skillLevel) - 1
 		if idx < 0 || idx >= len(skillData) {
 			plr.clearPreparedSkill()
+			plr.Send(packetPlayerNoChange())
 			return
 		}
 		if int32(plr.hp)*2 >= int32(plr.effectiveMaxHP()) {
@@ -5757,6 +5924,7 @@ func (server Server) playerSummonMove(conn mnet.Client, reader mpacket.Reader) {
 	summonID := reader.ReadInt32()
 	summ := plr.getSummon(summonID)
 	if summ == nil || summ.IsPuppet {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 
@@ -5770,10 +5938,12 @@ func (server Server) playerSummonMove(conn mnet.Client, reader mpacket.Reader) {
 
 	field, ok := server.fields[plr.mapID]
 	if !ok {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 	inst, err := field.getInstance(plr.inst.id)
 	if err != nil {
+		plr.Send(packetPlayerNoChange())
 		return
 	}
 

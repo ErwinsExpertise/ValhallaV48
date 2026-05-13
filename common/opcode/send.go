@@ -95,6 +95,7 @@ const (
 	SendChannelControlMobAck            int16 = 0xA3
 	SendChannelMobStatSet               int16 = 0xA5
 	SendChannelMobStatReset             int16 = 0xA6
+	SendChannelMobSuspendReset          int16 = 0xA7
 	SendChannelMobAffected              int16 = 0xA8
 	SendChannelMobDamage                int16 = 0xA9
 	SendChannelMobSpecialEffectBySkill  int16 = 0xAA

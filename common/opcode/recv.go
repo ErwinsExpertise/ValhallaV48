@@ -88,7 +88,11 @@ const (
 	RecvChannelSummonDamage      int16 = 0x7A
 	RecvChannelMobControl        int16 = 0x81
 	RecvChannelDistance          int16 = 0x82
+	RecvChannelMobHitByObstacle  int16 = 0x84
+	RecvChannelMobHitByMob       int16 = 0x85
+	RecvChannelMobSelfDestruct   int16 = 0x86
 	RecvChannelMobExplode        int16 = 0x87
+	RecvChannelMobApplyCtrl      int16 = 0xA0
 	RecvChannelNpcMovement       int16 = 0x8A
 	RecvChannelPlayerPickup      int16 = 0x8E
 	RecvChannelReactorHit        int16 = 0x91
