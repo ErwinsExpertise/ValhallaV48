@@ -13,8 +13,8 @@ If you are new, read these in order:
 If your goal is just to get Valhalla running on your PC:
 
 1. Get MapleStory **v48** from https://msdl.xyz/
-2. Download the localhost-ready client from the main README
-3. Install MySQL and import `sql/maplestory.sql`
+2. Set up MapleStory Launcher from https://github.com/ErwinsExpertise/maplestory-launcher
+3. Install MySQL 8.4 and import `sql/maplestory.sql`
 4. Run `setup\convert-wz-to-nx.bat`
 5. Edit `config_dev.toml`
 6. Run:
@@ -62,5 +62,6 @@ Instead, convert the **entire MapleStory folder** that contains the full set of 
 ## Extra Links
 
 - [Main README](../README.md)
+- [MapleStory Launcher](https://github.com/ErwinsExpertise/maplestory-launcher)
 - [go-wztonx-converter](https://github.com/ErwinsExpertise/go-wztonx-converter)
 - [NX File Format](https://nxformat.github.io/)

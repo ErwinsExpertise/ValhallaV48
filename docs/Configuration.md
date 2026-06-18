@@ -42,6 +42,8 @@ config_dev.toml
 
 These are the settings most users need to edit first:
 
+The local setup guides assume MySQL Server 8.4.
+
 ```toml
 [database]
 address = "127.0.0.1"

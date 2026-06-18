@@ -8,8 +8,9 @@ If you are on Windows and just want the server running, this is the guide you wa
 
 - A MapleStory **v48** install
   - You can use https://msdl.xyz/
-- The localhost-ready client from the main README
-- MySQL
+- MapleStory Launcher
+  - Preferred over edited or localhost-ready clients: https://github.com/ErwinsExpertise/maplestory-launcher
+- MySQL 8.4
 - This Valhalla folder
 - The WZ to NX converter
   - https://github.com/ErwinsExpertise/go-wztonx-converter/releases/tag/v0.1.1
@@ -44,17 +45,22 @@ After that, you should have a folder that contains many WZ files like:
 
 > v48 does **not** use only one `Data.wz` file for this setup flow. Convert the whole folder.
 
-## Step 2: Get the Localhost Client
+## Step 2: Set Up MapleStory Launcher
 
-Use the localhost-ready client from the main README:
+Use MapleStory Launcher instead of an edited client:
 
-- https://mega.nz/file/EFV1wA4B#Y7oLs0xrRv9bbR7B8slUF-D1Sq0uHb2EWAxN-IeOlW0
+- https://github.com/ErwinsExpertise/maplestory-launcher
 
-This is the client you should launch after the server is running.
+1. Build `maple_launcher.exe` using the instructions in that repository
+2. Put `maple_launcher.exe` in the same folder as `MapleStory.exe`
+3. Run `maple_launcher.exe` as administrator after Valhalla is running
+4. Press `Play`
 
-## Step 3: Install MySQL and Import the Database
+The launcher applies the client patches at runtime, so it is the preferred setup over pre-edited game clients.
 
-1. Install MySQL
+## Step 3: Install MySQL 8.4 and Import the Database
+
+1. Install MySQL Server 8.4
 2. Create a database named `maplestory`
 3. Import:
 
@@ -142,9 +148,11 @@ If your NX files are in a custom location, you can also do this:
 .\Valhalla.exe -type dev -config config_dev.toml -nx "C:\path\to\your\nx"
 ```
 
-## Step 7: Launch the Client
+## Step 7: Launch Through MapleStory Launcher
 
-When the server is up, launch the localhost-ready client and connect to:
+When the server is up, run `maple_launcher.exe` as administrator and press `Play`.
+
+The launcher should connect to:
 
 ```text
 127.0.0.1
@@ -179,7 +187,8 @@ That means you can type a username and password and the account will be created 
 ### Client cannot connect
 
 - Make sure Valhalla is running in dev mode
-- Make sure the localhost-ready client is the one you launched
+- Make sure you launched the game through `maple_launcher.exe`
+- Make sure `maple_launcher.exe` is next to `MapleStory.exe`
 - Make sure nothing else is already using port `8484`
 
 ## Next
