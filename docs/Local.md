@@ -62,6 +62,15 @@ autoRegister = true
 
 So the first username/password you type in the client will create an account automatically.
 
+## Launch the Game
+
+Prefer MapleStory Launcher over an edited client:
+
+- https://github.com/ErwinsExpertise/maplestory-launcher
+- Put `maple_launcher.exe` next to `MapleStory.exe`
+- Run `maple_launcher.exe` as administrator
+- Press `Play`
+
 ## Easiest Folder Layout
 
 If you use the included conversion helper, a simple layout is:
@@ -132,7 +141,7 @@ But this is more work and easier to misconfigure.
 ### The client says unable to connect
 
 - Make sure Valhalla is still running
-- Make sure you launched the localhost-ready client
+- Make sure you launched the game through `maple_launcher.exe`
 - Make sure port `8484` is not blocked or already in use
 
 ## Next

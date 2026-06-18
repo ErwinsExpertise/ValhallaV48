@@ -61,7 +61,7 @@ Look for messages indicating successful startup. Press `Ctrl+C` to exit logs.
 
 ### Step 5: Connect with Client
 
-Launch your MapleStory v48 localhost client (see [Installation Guide](Installation.md)). The client should connect to `127.0.0.1:8484`.
+Launch MapleStory through MapleStory Launcher (see [Installation Guide](Installation.md)). Run `maple_launcher.exe` as administrator, then connect to `127.0.0.1:8484`.
 
 ## Docker Compose Services
 

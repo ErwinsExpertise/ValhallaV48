@@ -11,7 +11,7 @@ If you already have a working executable, go back to:
 
 - Go 1.25+
 - Git
-- MySQL
+- MySQL 8.4
 - NX data (`Data.nx` or a folder of `.nx` files)
 
 ## Build
