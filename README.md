@@ -13,23 +13,24 @@ If you just want to get the server running on your own PC, use **dev mode**. It 
 
 1. **Get a MapleStory v48 install**
    - Use https://msdl.xyz/
-2. **Download the localhost-ready client**
-   - https://mega.nz/file/EFV1wA4B#Y7oLs0xrRv9bbR7B8slUF-D1Sq0uHb2EWAxN-IeOlW0
-3. **Install MySQL 5.7**
-   - https://dev.mysql.com/downloads/windows/installer/5.7.html
-5. **Import the database**
-   - Use `/sql/maplestory.sql`
-6. **Convert your v48 WZ files into NX files**
+2. **Set up MapleStory Launcher**
+   - Preferred over edited or localhost-ready clients: https://github.com/ErwinsExpertise/maplestory-launcher
+   - Build `maple_launcher.exe` from that repo, then put it beside `MapleStory.exe`
+3. **Install MySQL 8.4**
+   - Use MySQL Installer and install MySQL Server 8.4
+4. **Import the database**
+   - Use `sql/maplestory.sql`
+5. **Convert your v48 WZ files into NX files**
    - Easiest option: run `setup\convert-wz-to-nx.bat`
-7. **Edit `config_dev.toml`**
+6. **Edit `config_dev.toml`**
    - Set your MySQL password
-8. **Start Valhalla in dev mode**
+7. **Start Valhalla in dev mode**
 
 ```powershell
 .\Valhalla.exe -type dev -config config_dev.toml
 ```
 
-After that, launch the client and connect to `127.0.0.1`.
+After that, run `maple_launcher.exe` as administrator, press `Play`, and connect to `127.0.0.1`.
 
 ## The Important Part: v48 Uses Multiple WZ Files
 
