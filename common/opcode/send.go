@@ -8,6 +8,8 @@ const (
 	SendLoginWorldList        int16 = 10
 	SendLoginCharacterData    int16 = 11
 	SendLoginCharacterMigrate int16 = 12
+	// v48 alive request sent by the server; the client responds with RecvClientPong (0x17).
+	SendPing int16 = 0x11
 
 	SendLoginNameCheckResult  int16 = 13
 	SendLoginNewCharacterGood int16 = 14

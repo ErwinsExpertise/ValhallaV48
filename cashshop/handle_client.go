@@ -24,7 +24,8 @@ func (server *Server) HandleClientPacket(conn mnet.Client, reader mpacket.Reader
 	op := reader.ReadInt16()
 
 	switch op {
-	case opcode.RecvPing:
+	case opcode.RecvClientPong, opcode.RecvPing:
+		conn.OnAliveAck()
 	case opcode.RecvClientMigrate:
 		server.handlePlayerConnect(conn, reader)
 	case opcode.RecvCashShopCashRequest:

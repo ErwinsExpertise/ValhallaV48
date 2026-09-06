@@ -1,12 +1,18 @@
 package mnet
 
 import (
+	"math/rand"
 	"net"
+	"sync"
+	"time"
 
+	"github.com/Hucaru/Valhalla/common/opcode"
 	"github.com/Hucaru/Valhalla/constant"
-	"github.com/Hucaru/Valhalla/mnet/crypt"
 	"github.com/Hucaru/Valhalla/mpacket"
+	"github.com/zhyonc/msnet"
 )
+
+const clientAliveSeconds = 30
 
 type Client interface {
 	MConn
@@ -27,10 +33,14 @@ type Client interface {
 	SetHWID(string)
 	GetCashShopStorage() interface{}
 	SetCashShopStorage(interface{})
+	OnAliveAck()
+	StartAliveLoop()
 }
 
 type client struct {
 	baseConn
+	socket        msnet.CClientSocket
+	aliveLoopOnce sync.Once
 
 	logedIn    bool
 	accountID  int32
@@ -48,36 +58,91 @@ func NewClient(conn net.Conn, eRecv chan *Event, queueSize int, keySend, keyRecv
 
 	c.eSend = make(chan mpacket.Packet, queueSize)
 	c.eRecv = eRecv
-
-	c.cryptSend = crypt.New(keySend, 0xFFFF-constant.MapleVersion)
-	c.cryptRecv = crypt.New(keyRecv, constant.MapleVersion)
-
-	c.reader = func() {
-		clientReader(c, c.eRecv, constant.MapleVersion, constant.ClientHeaderSize, c.cryptRecv)
-	}
-
-	c.interServer = false
 	c.latency = latency
 	c.jitter = jitter
-	c.pSend = make(chan func(), queueSize*10) // Used only when simulating latency
-	if latency > 0 {
-		// Note: this routing doesn't close and eventually enough re-logs will start to eat more and more cpu, and should therefore be used when testing lag effects
-		go func(pSend chan func(), conn net.Conn) {
-			for {
-				select {
-				case p, ok := <-pSend:
-					if !ok {
-						return
-					}
-
-					p()
-				default:
-				}
-			}
-		}(c.pSend, conn)
-	}
+	c.socket = msnet.NewCClientSocket(c, conn, ivOrNil(keyRecv), ivOrNil(keySend))
 
 	return c
+}
+
+func ivOrNil(iv [4]byte) []byte {
+	if iv == [4]byte{} {
+		return nil
+	}
+	return iv[:]
+}
+
+func (c *client) Reader() {
+	c.eRecv <- &Event{Type: MEClientConnected, Conn: c, Time: time.Now().UnixMilli()}
+	c.socket.OnRead()
+}
+
+func (c *client) Writer() {}
+
+func (c *client) Send(p mpacket.Packet) {
+	if c.closed || len(p) <= 4 {
+		return
+	}
+
+	if c.latency > 0 {
+		delay := c.latency
+		if c.jitter > 0 {
+			delay += rand.Intn(c.jitter)
+		}
+		time.Sleep(time.Duration(delay) * time.Millisecond)
+	}
+
+	c.socket.SendPacket(msnet.NewCOutPacket([]byte(p[4:])))
+}
+
+func (c *client) Close() error {
+	c.Cleanup()
+	c.socket.Close()
+	return nil
+}
+
+func (c *client) DebugInPacketLog(id int32, iPacket msnet.CInPacket) {}
+
+func (c *client) DebugOutPacketLog(id int32, oPacket msnet.COutPacket) {}
+
+func (c *client) NewConnectPacket(region msnet.Region, version uint16, minorVersion string, recvIV []byte, sendIV []byte) msnet.COutPacket {
+	return nil
+}
+
+func (c *client) ProcessPacket(_ msnet.CClientSocket, iPacket msnet.CInPacket) {
+	p := mpacket.Packet(iPacket.DecodeBuffer(iPacket.GetRemain()))
+	c.eRecv <- &Event{Type: MEClientPacket, Conn: c, Packet: p, Time: time.Now().UnixMilli()}
+}
+
+func (c *client) SocketClose(id int32) {
+	c.Cleanup()
+	c.eRecv <- &Event{Type: MEClientDisconnect, Conn: c, Time: time.Now().UnixMilli()}
+}
+
+func (c *client) OnConnect() {
+	c.socket.OnConnect()
+}
+
+func (c *client) OnAliveAck() {
+	c.socket.OnAliveAck()
+}
+
+func (c *client) StartAliveLoop() {
+	c.aliveLoopOnce.Do(func() {
+		go c.socket.LoopAliveAck(clientAliveSeconds * 2)
+		go c.socket.LoopAliveReq(clientAliveSeconds, uint16(opcode.SendPing))
+	})
+}
+
+func init() {
+	msnet.New(&msnet.Setting{
+		LocaleRegion:   msnet.GMS,
+		MSRegion:       msnet.GMS,
+		MSVersion:      uint16(constant.MapleVersion),
+		MSMinorVersion: "",
+		RecvCipherType: msnet.AESCipher,
+		SendCipherType: msnet.AESCipher,
+	})
 }
 
 func (c *client) GetLogedIn() bool {

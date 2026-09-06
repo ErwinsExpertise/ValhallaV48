@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"log"
 	"net"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Hucaru/Valhalla/channel"
-	"github.com/Hucaru/Valhalla/constant"
 
 	"github.com/Hucaru/Valhalla/mnet"
 	"github.com/Hucaru/Valhalla/mpacket"
@@ -192,19 +190,13 @@ func (cs *channelServer) acceptNewConnections() {
 			return
 		}
 
-		keySend := [4]byte{}
-		_, _ = rand.Read(keySend[:])
-		keyRecv := [4]byte{}
-		_, _ = rand.Read(keyRecv[:])
-
-		client := mnet.NewClient(conn, cs.eRecv, cs.config.PacketQueueSize, keySend, keyRecv, cs.config.Latency, cs.config.Jitter)
+		client := mnet.NewClient(conn, cs.eRecv, cs.config.PacketQueueSize, [4]byte{}, [4]byte{}, cs.config.Latency, cs.config.Jitter)
 
 		go client.Reader()
 		go client.Writer()
 
-		if _, err := conn.Write(packetClientHandshake(constant.MapleVersion, keyRecv[:], keySend[:])); err != nil {
-			log.Println("handshake write failed:", err)
-		}
+		client.OnConnect()
+		client.StartAliveLoop()
 	}
 }
 

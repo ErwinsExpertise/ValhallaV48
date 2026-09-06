@@ -8,6 +8,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/prometheus/client_golang v1.11.1
 	github.com/spf13/viper v1.21.0
+	github.com/zhyonc/msnet v1.2.0
 )
 
 require (
@@ -36,4 +37,4 @@ require (
 	google.golang.org/protobuf v1.33.0 // indirect
 )
 
-go 1.25
+go 1.26.0

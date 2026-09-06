@@ -75,8 +75,6 @@ func (server *Server) HandleClientPacket(conn mnet.Client, reader mpacket.Reader
 		server.handleSelectCharacter(conn, reader)
 	case opcode.RecvReturnToLoginScreen:
 		server.handleReturnToLoginScreen(conn, reader)
-	case opcode.RecvPing:
-		// Thumbs Up
 	default:
 		if server.shouldLogUnknownClientPacket(conn) {
 			log.Printf("[LOGIN] UNKNOWN CLIENT PACKET: opcode=0x%04X, data=% X", op, reader.GetBuffer())

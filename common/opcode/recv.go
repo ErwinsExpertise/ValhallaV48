@@ -17,6 +17,7 @@ const (
 	RecvLoginNewCharacter           int16 = 21
 	RecvLoginDeleteChar             int16 = 22
 	RecvReturnToLoginScreen         int16 = 27
+	RecvClientPong                  int16 = 0x17
 	RecvPing                        int16 = 0x19
 	RecvClientMigrate               int16 = 16
 	RecvChannelUserPortal           int16 = 0x1E

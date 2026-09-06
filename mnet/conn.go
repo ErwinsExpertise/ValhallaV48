@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hucaru/Valhalla/mnet/crypt"
-
 	"github.com/Hucaru/Valhalla/mpacket"
 )
 
@@ -18,36 +16,6 @@ type MConn interface {
 	Send(mpacket.Packet)
 	Cleanup()
 	Close() error
-}
-
-func clientReader(conn net.Conn, eRecv chan *Event, mapleVersion int16, headerSize int, cryptRecv *crypt.Maple) {
-	eRecv <- &Event{Type: MEClientConnected, Conn: conn, Time: time.Now().UnixMilli()}
-
-	header := true
-	readSize := headerSize
-
-	for {
-		buffer := make([]byte, readSize)
-
-		if _, err := io.ReadFull(conn, buffer); err != nil {
-			eRecv <- &Event{Type: MEClientDisconnect, Conn: conn, Time: time.Now().UnixMilli()}
-			break
-		}
-
-		if header {
-			readSize = crypt.GetPacketLength(buffer)
-		} else {
-			readSize = headerSize
-
-			if cryptRecv != nil {
-				cryptRecv.Decrypt(buffer, true, true)
-			}
-
-			eRecv <- &Event{Type: MEClientPacket, Conn: conn, Packet: buffer, Time: time.Now().UnixMilli()}
-		}
-
-		header = !header
-	}
 }
 
 func serverReader(conn net.Conn, eRecv chan *Event, headerSize int) {
@@ -84,9 +52,6 @@ type baseConn struct {
 
 	closeOnce sync.Once
 
-	cryptSend *crypt.Maple
-	cryptRecv *crypt.Maple
-
 	interServer bool
 
 	latency int
@@ -107,10 +72,6 @@ func (bc *baseConn) Writer() {
 
 		tmp := make(mpacket.Packet, len(p))
 		copy(tmp, p)
-
-		if bc.cryptSend != nil {
-			bc.cryptSend.Encrypt(tmp, true, true)
-		}
 
 		if bc.interServer {
 			size := len(tmp) - 2

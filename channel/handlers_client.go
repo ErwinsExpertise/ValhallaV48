@@ -121,7 +121,7 @@ func (server *Server) HandleClientPacket(conn mnet.Client, reader mpacket.Reader
 	}()
 
 	switch op {
-	case opcode.RecvPing:
+	case opcode.RecvClientPong, opcode.RecvPing:
 		server.playerPing(conn, reader)
 	case opcode.RecvClientMigrate:
 		server.playerConnect(conn, reader)
@@ -6710,9 +6710,5 @@ func shouldIgnorePetConsumeInitClear(plr *Player, hpItemID, mpItemID int32) bool
 }
 
 func (server *Server) playerPing(conn mnet.Client, reader mpacket.Reader) {
-	plr, err := server.players.GetFromConn(conn)
-	if err != nil {
-		return
-	}
-	plr.Send(packetPlayerNoChange())
+	conn.OnAliveAck()
 }
